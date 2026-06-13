@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { parseUnits } from "viem";
+import { parseUnits, formatUnits } from "viem";
 import { useWriteContract } from "wagmi";
 import { X } from "lucide-react";
 import { KITE_VAULT_ABI } from "../lib/vault-abi";
 import { TxStatus, type TxState } from "./tx-status";
 import { isValidAddress, type KiteNetwork } from "../lib/kite-chain";
-import { formatAmount } from "../lib/format";
 
 export interface Rules {
   dailyLimit: bigint;
@@ -38,10 +37,14 @@ export function AgentRulesEditor({
 }: Props) {
   const { writeContractAsync } = useWriteContract();
   const [agentAddress, setAgentAddress] = useState(initialAgent);
-  const [dailyLimit, setDailyLimit] = useState(formatAmount(initialRules.dailyLimit, decimals));
-  const [monthlyLimit, setMonthlyLimit] = useState(formatAmount(initialRules.monthlyLimit, decimals));
-  const [perTxLimit, setPerTxLimit] = useState(formatAmount(initialRules.perTxLimit, decimals));
-  const [minBalance, setMinBalance] = useState(formatAmount(initialRules.minBalanceThreshold, decimals));
+  // Pre-fill with raw, parse-safe values (no thousands separators, no truncation).
+  // These strings are fed straight back into parseUnits() on save, so they must
+  // round-trip exactly — formatAmount() inserts commas and truncates to 4dp,
+  // which makes parseUnits() throw on any value >= 1,000 and lose precision below.
+  const [dailyLimit, setDailyLimit] = useState(formatUnits(initialRules.dailyLimit, decimals));
+  const [monthlyLimit, setMonthlyLimit] = useState(formatUnits(initialRules.monthlyLimit, decimals));
+  const [perTxLimit, setPerTxLimit] = useState(formatUnits(initialRules.perTxLimit, decimals));
+  const [minBalance, setMinBalance] = useState(formatUnits(initialRules.minBalanceThreshold, decimals));
   const [active, setActive] = useState(initialRules.active);
   const [state, setState] = useState<TxState>({ kind: "idle" });
 
