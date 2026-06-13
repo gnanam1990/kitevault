@@ -1,85 +1,116 @@
 # KiteVault
 
-Programmable non-custodial vaults for AI agents on the [Kite](https://gokite.ai) blockchain. Sister project to [AgentID](https://agentid-seven.vercel.app), [KiteLeaderboard](https://kiteleaderboard.vercel.app), [KitePay](https://github.com/gnanam1990/kitepay), [KiteIndex Lite](https://github.com/gnanam1990/kiteindex-lite), [KiteSubs](https://github.com/gnanam1990/kitesubs), and [AgentMarket](https://github.com/gnanam1990/agentmarket).
+> Programmable, non-custodial vaults that let an autonomous agent spend your ERC-20 funds within owner-defined per-transaction, daily, and monthly caps.
 
-> ⚠️ **EXPERIMENTAL. UNAUDITED.** v0.1 ships testnet-only. Do **not** deposit real funds on mainnet until an external audit is complete.
+> ⚠️ **EXPERIMENTAL. UNAUDITED.** v0.1 is testnet-only. Do **not** deposit real funds on mainnet until an external audit is complete.
 
-The idea: hold USDC.e (or any ERC-20) in a contract you own. Authorize one **agent** address with rules — daily cap, monthly cap, per-tx limit, minimum vault balance. The agent calls `agentWithdraw(to, amount)`; the contract validates against your rules before transferring. You can pause, revoke, edit rules, or withdraw everything at any time.
+## Overview
 
-## Monorepo
+KiteVault lets you hold ERC-20 tokens in a contract you own, then authorize a single **agent** address to spend on your behalf under strict on-chain rules: a per-transaction limit, a sliding 24-hour daily cap, a sliding 30-day monthly cap, and a minimum balance that must always remain. The agent calls `agentWithdraw(to, amount)` and the contract validates every transfer against those rules before releasing funds. As owner, you can deposit, withdraw everything, edit rules, pause, or revoke the agent at any time. It targets developers building autonomous on-chain agents who want spend controls without giving up custody.
 
-| Package           | What it is                              | Status                  |
-| ----------------- | --------------------------------------- | ----------------------- |
-| `contracts/`      | Foundry: `KiteVault.sol` + `VaultFactory.sol` + tests | **21 tests pass** locally. Testnet only. |
-| `web/`            | Vite + React + wagmi + RainbowKit dashboard | Ships v0.1              |
+This repository contains the Solidity contracts (Foundry) and a React dashboard for creating and managing vaults.
 
-## Live deployment
+## Features
 
-- Web app: <https://kitevault.vercel.app>
-- Host: Vercel (`kitevault`)
-- Deployed package: `web`
-- Build: `pnpm build`
-- Output: `dist`
+- **Non-custodial vault** — the owner keeps full control; the agent can only spend within configured limits.
+- **Per-agent spend rules** — per-transaction limit, daily limit, monthly limit, and minimum vault balance threshold.
+- **Sliding-window counters** — daily and monthly spend reset on rolling 24h / 30d windows (no fixed calendar-boundary edge cases).
+- **Emergency controls** — owner can pause, revoke, or update the agent in a single transaction; counters reset when a new agent is set.
+- **Reentrancy-safe withdrawals** — `ReentrancyGuard` plus checks-effects-interactions on `agentWithdraw` and `ownerWithdraw`.
+- **VaultFactory** — deploys one vault per `(owner, token)` pair and indexes all vaults on-chain for easy discovery.
+- **Web dashboard** — connect a wallet, create a vault, deposit, configure agent rules, track remaining spend headroom, and trigger an emergency revoke.
 
-The hosted dashboard is live. Vault creation requires the relevant `VITE_VAULT_FACTORY_*` environment variable to point at a deployed factory. Contracts are testnet-only and unaudited in v0.1.
+## Tech stack
 
-## Quickstart
+- **Contracts:** Solidity 0.8.24, Foundry (forge), OpenZeppelin Contracts (`Ownable`, `ReentrancyGuard`, `SafeERC20`).
+- **Web:** Vite, React 19, TypeScript, wagmi, viem, TanStack Query, Tailwind CSS, lucide-react.
+- **Chains:** Kite Mainnet (chain id 2366) and Kite Testnet (chain id 2368).
 
-### Contracts
+## Architecture
+
+- `contracts/` — Foundry project.
+  - `src/KiteVault.sol` — the per-owner vault holding one ERC-20, enforcing agent spend rules.
+  - `src/VaultFactory.sol` — factory that deploys and indexes `KiteVault` instances.
+  - `script/Deploy.s.sol` — deploys the factory; vaults are deployed per-user by the factory.
+  - `test/` — Foundry tests for the vault and factory (plus a `MockERC20` helper).
+- `web/` — Vite + React dashboard that reads the factory/vault contracts via wagmi/viem.
+
+## Getting started
+
+### Prerequisites
+
+- [Foundry](https://book.getfoundry.sh/) (forge) for the contracts.
+- Node.js with [pnpm](https://pnpm.io/) for the web app.
+- Git (the contracts use submodules for OpenZeppelin and forge-std).
+
+### Installation
 
 ```bash
+# Contracts
 cd contracts
-git submodule update --init --recursive   # if cloning fresh
+git submodule update --init --recursive   # OpenZeppelin + forge-std
 forge build
-forge test -vvv
+
+# Web
+cd ../web
+pnpm install
 ```
 
-To deploy to Kite Testnet:
+### Configuration
+
+The contracts read these environment variables when deploying / verifying:
+
+| Variable           | Used by             | Purpose                                              |
+| ------------------ | ------------------- | ---------------------------------------------------- |
+| `PRIVATE_KEY`      | `forge script`      | Deployer key. Use a **testnet** wallet only.         |
+| `KITESCAN_API_KEY` | `foundry.toml`      | KiteScan API key for contract verification.          |
+
+The web app reads these (e.g. via `web/.env.local`):
+
+| Variable                     | Purpose                                                                 |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `VITE_VAULT_FACTORY_TESTNET` | Deployed `VaultFactory` address on Kite Testnet.                        |
+| `VITE_VAULT_FACTORY_MAINNET` | Deployed `VaultFactory` address on Kite Mainnet.                        |
+| `DISABLE_HMR`                | Optional dev flag; set to `true` to disable Vite hot-module reloading.  |
+
+If a factory address is unset, the UI disables vault creation for that network but you can still open an existing vault by pasting its address.
+
+### Running
+
+Deploy the factory to Kite Testnet:
 
 ```bash
 cd contracts
 export PRIVATE_KEY=0x...   # testnet wallet, NOT mainnet keys
-forge script script/Deploy.s.sol \
-  --rpc-url https://rpc-testnet.gokite.ai \
-  --broadcast \
-  --private-key $PRIVATE_KEY
+forge script script/Deploy.s.sol --rpc-url kite_testnet --broadcast --private-key $PRIVATE_KEY
 ```
 
-Note the printed factory address and set it as `VITE_VAULT_FACTORY_TESTNET` for the web app.
+Note the printed `VaultFactory` address and set it as `VITE_VAULT_FACTORY_TESTNET` for the web app.
 
-### Web
+Run the dashboard:
 
 ```bash
 cd web
-pnpm install
 echo "VITE_VAULT_FACTORY_TESTNET=0xYourFactoryAddress" > .env.local
-pnpm dev   # http://localhost:3060
+pnpm dev      # http://localhost:3060
 ```
 
-Without `VITE_VAULT_FACTORY_TESTNET`, the "Create vault" button is disabled (with a clear message). You can still open an existing vault by pasting its address.
+Other web scripts: `pnpm build` (production build to `dist`), `pnpm preview` (serve the build), `pnpm lint` (`tsc --noEmit`).
 
-## Honest disclaimers
+## Usage
 
-These are non-negotiable until audited:
-
-- **The contracts have not been externally audited.** v0.1 is for testnet experimentation only.
-- **The contract protects against a compromised agent within the configured caps.** It does NOT protect against a compromised owner key.
-- **No timelocks on owner actions** in v0.1. Owner can revoke / change rules / withdraw instantly. This is the right call for emergencies but means a stolen owner key drains the vault immediately.
-- **No allowance whitelist** — the agent can withdraw to any recipient. v0.2 will add an optional `allowedRecipients` list.
-
-The UI shows a persistent warning banner on every page. The mainnet network toggle additionally shows a louder banner.
-
-## v0.1 contract surface
+The `KiteVault` contract surface (v0.1):
 
 ```solidity
-function deposit(uint256 amount) external;
-function ownerWithdraw(address to, uint256 amount) external onlyOwner;
-function setAgent(address newAgent, AgentRules calldata newRules) external onlyOwner;
-function updateRules(AgentRules calldata newRules) external onlyOwner;
-function revokeAgent() external onlyOwner;
-function pauseAgent() external onlyOwner;
-function unpauseAgent() external onlyOwner;
-function agentWithdraw(address to, uint256 amount) external;
+// state-changing
+function deposit(uint256 amount) external;                  // anyone can top up
+function ownerWithdraw(address to, uint256 amount) external;
+function setAgent(address newAgent, AgentRules calldata newRules) external;
+function updateRules(AgentRules calldata newRules) external;
+function revokeAgent() external;
+function pauseAgent() external;
+function unpauseAgent() external;
+function agentWithdraw(address to, uint256 amount) external; // agent only, within rules
 
 // views
 function balance() external view returns (uint256);
@@ -98,22 +129,35 @@ struct AgentRules {
 }
 ```
 
-## v0.2 roadmap
+`VaultFactory` exposes `createVault(address token)`, the `vaultOf[owner][token]` mapping, and `allVaults` / `allVaultsCount()` for discovery.
 
-- External audit (required for mainnet)
-- Allowance whitelist (only let agents withdraw to pre-approved recipients)
-- Optional timelock on owner actions
-- kpass session signatures (agent uses session sig instead of EOA)
-- Multi-sig owner option (Safe integration)
-- On-chain activity feed (Ponder/KiteIndex Lite integration)
-- Recovery agent for owner-key loss
+## Testing
 
-## Threat model — short
+Foundry tests cover the vault rule enforcement (caps, min balance, pause/revoke, counter resets, reentrancy paths) and the factory (mapping, duplicate prevention, zero-address guard).
 
-| Threat                                        | v0.1 mitigation                                   |
-| --------------------------------------------- | ------------------------------------------------- |
-| Agent key compromised                         | Caps + min balance + emergency revoke (single tx) |
-| Owner key compromised                         | Not mitigated. Future: multi-sig + timelock.      |
-| Reentrancy on `agentWithdraw` / `ownerWithdraw` | `ReentrancyGuard` + checks-effects-interactions  |
-| Counter wraparound at year boundaries          | `block.timestamp` resets are sliding-window, not calendar — no fixed-boundary edge case |
-| Agent draws on exactly the threshold          | Checks `balance - amount < threshold` (strict)    |
+```bash
+cd contracts
+forge test           # 21 tests
+forge test -vvv      # verbose
+```
+
+All 21 tests pass locally.
+
+## Threat model
+
+| Threat                                          | v0.1 mitigation                                            |
+| ----------------------------------------------- | ---------------------------------------------------------- |
+| Agent key compromised                           | Caps + minimum balance + emergency revoke (single tx).     |
+| Owner key compromised                           | **Not mitigated.** v0.1 has no timelock or multi-sig.      |
+| Reentrancy on `agentWithdraw` / `ownerWithdraw` | `ReentrancyGuard` + checks-effects-interactions.           |
+| Counter wraparound at boundaries                | Sliding-window resets via `block.timestamp`, not calendar. |
+
+The agent can withdraw to any recipient in v0.1; there is no recipient whitelist yet.
+
+## Status
+
+**Experimental, v0.1, testnet-only.** The contracts are functional and fully tested locally (21 passing Foundry tests) but **have not been externally audited** — do not use with mainnet funds. The web dashboard runs against the configured Kite network and displays a persistent unaudited-warning banner. Factory addresses are supplied via environment variables; none are committed to this repository. A recipient whitelist, owner-action timelock, and multi-sig owner support are not implemented in v0.1.
+
+## License
+
+MIT — the Solidity sources declare `SPDX-License-Identifier: MIT`. No top-level `LICENSE` file is present.
